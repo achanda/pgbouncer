@@ -222,6 +222,9 @@ static void server_free(PgSocket *server)
 void change_client_state(PgSocket *client, SocketState newstate)
 {
 	PgPool *pool = client->pool;
+	bool was_waiting = client->state == CL_WAITING
+			   || client->state == CL_WAITING_LOGIN
+			   || client->state == CL_WAITING_CANCEL;
 
 	/* remove from old location */
 	switch (client->state) {
@@ -286,6 +289,10 @@ void change_client_state(PgSocket *client, SocketState newstate)
 	default:
 		fatal("bad new client state: %d", client->state);
 	}
+
+	if (pool && (was_waiting || newstate == CL_WAITING
+		     || newstate == CL_WAITING_LOGIN || newstate == CL_WAITING_CANCEL))
+		update_pool_maint(pool);
 }
 
 /* state change means moving between lists */
@@ -714,6 +721,7 @@ static PgPool *new_pool(PgDatabase *db, PgCredentials *user_credentials)
 
 	list_init(&pool->head);
 	list_init(&pool->map_head);
+	list_init(&pool->maint_head);
 	pool->orig_vars.var_list = slab_alloc(var_list_cache);
 
 	pool->user_credentials = user_credentials;
@@ -736,6 +744,7 @@ static PgPool *new_pool(PgDatabase *db, PgCredentials *user_credentials)
 
 	/* keep pools in db/user order to make stats faster */
 	put_in_order(&pool->head, &pool_list, cmp_pool);
+	update_pool_maint(pool);
 
 	return pool;
 }
@@ -758,6 +767,7 @@ static PgPool *new_peer_pool(PgDatabase *db)
 
 	list_init(&pool->head);
 	list_init(&pool->map_head);
+	list_init(&pool->maint_head);
 	pool->orig_vars.var_list = slab_alloc(var_list_cache);
 
 	pool->db = db;
