@@ -350,6 +350,7 @@ struct PgStats {
  *   ->newer_stats = ->stats
  */
 struct PgPool {
+	struct List maint_head;			/* entry in per-loop maintenance list */
 	struct List head;			/* entry in global pool_list */
 	struct List map_head;			/* entry in user->pool_list */
 
