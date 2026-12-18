@@ -19,6 +19,8 @@
 void janitor_setup(void);
 void config_postprocess(void);
 void per_loop_maint(void);
+void update_pool_maint(PgPool *pool);
+void invalidate_pool_maint(void);
 void kill_pool(PgPool *pool);
 void kill_peer_pool(PgPool *pool);
 void kill_database(PgDatabase *db);

@@ -249,20 +249,61 @@ static int per_loop_wait_close(PgPool *pool)
 	return count;
 }
 
+/* Pools without waiters or admin work need no per-loop maintenance. */
+static LIST(maint_pool_list);
+static bool maint_pool_list_invalid;
+
+void update_pool_maint(PgPool *pool)
+{
+	bool needed;
+
+	/* Peer pools have their own maintenance path. */
+	if (!pool->user_credentials || pool->db->admin)
+		return;
+
+	needed = !statlist_empty(&pool->waiting_client_list)
+		 || !statlist_empty(&pool->waiting_cancel_req_list)
+		 || cf_pause_mode == P_PAUSE
+		 || pool->db->db_paused
+		 || pool->db->db_wait_close;
+
+	if (needed && list_empty(&pool->maint_head))
+		list_append(&maint_pool_list, &pool->maint_head);
+	else if (!needed)
+		list_del(&pool->maint_head);
+}
+
+/* Database admin commands can change eligibility without a socket transition. */
+void invalidate_pool_maint(void)
+{
+	maint_pool_list_invalid = true;
+}
+
 /*
  * this function is called for each event loop.
  */
 void per_loop_maint(void)
 {
-	struct List *item;
+	struct List *item, *tmp;
+	static int previous_pause_mode = P_NONE;
 	PgPool *pool;
 	int active_count = 0;
 	int waiting_count = 0;
 	bool partial_pause = false;
 	bool partial_wait = false;
 
-	statlist_for_each(item, &pool_list) {
-		pool = container_of(item, PgPool, head);
+	/* Global pause also changes from signal handlers in main.c. */
+	if (maint_pool_list_invalid || previous_pause_mode != cf_pause_mode) {
+		statlist_for_each(item, &pool_list) {
+			pool = container_of(item, PgPool, head);
+			update_pool_maint(pool);
+		}
+		maint_pool_list_invalid = false;
+		previous_pause_mode = cf_pause_mode;
+	}
+
+	list_for_each_safe(item, &maint_pool_list, tmp) {
+		pool = container_of(item, PgPool, maint_head);
 		if (pool->db->admin)
 			continue;
 		switch (cf_pause_mode) {
@@ -828,6 +869,7 @@ void kill_pool(PgPool *pool)
 	pktbuf_free(pool->welcome_msg);
 
 	list_del(&pool->map_head);
+	list_del(&pool->maint_head);
 	statlist_remove(&pool_list, &pool->head);
 	varcache_clean(&pool->orig_vars);
 	slab_free(var_list_cache, pool->orig_vars.var_list);

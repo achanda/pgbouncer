@@ -1009,6 +1009,7 @@ static bool admin_cmd_resume(PgSocket *admin, const char *arg)
 		if (!db->db_paused)
 			return admin_error(admin, "database %s is not paused", arg);
 		db->db_paused = false;
+		invalidate_pool_maint();
 	}
 	return admin_ready(admin, "RESUME");
 }
@@ -1035,6 +1036,7 @@ static bool admin_cmd_pause(PgSocket *admin, const char *arg)
 		if (db == admin->pool->db)
 			return admin_error(admin, "cannot pause admin db: %s", arg);
 		db->db_paused = true;
+		invalidate_pool_maint();
 		if (count_db_active(db) > 0)
 			admin->wait_for_response = true;
 		else
@@ -1233,6 +1235,7 @@ static bool admin_cmd_kill(PgSocket *admin, const char *arg)
 			return admin_error(admin, "cannot kill admin db: %s", arg);
 
 		db->db_paused = true;
+		invalidate_pool_maint();
 		statlist_for_each_safe(item, &pool_list, tmp) {
 			pool = container_of(item, PgPool, head);
 			if (pool->db == db)
@@ -1261,6 +1264,7 @@ static bool admin_cmd_wait_close(PgSocket *admin, const char *arg)
 			pool = container_of(item, PgPool, head);
 			db = pool->db;
 			db->db_wait_close = true;
+			invalidate_pool_maint();
 			active += count_db_active(db);
 		}
 		if (active > 0)
@@ -1277,6 +1281,7 @@ static bool admin_cmd_wait_close(PgSocket *admin, const char *arg)
 		if (db == admin->pool->db)
 			return admin_error(admin, "cannot wait in admin db: %s", arg);
 		db->db_wait_close = true;
+		invalidate_pool_maint();
 		if (count_db_active(db) > 0)
 			admin->wait_for_response = true;
 		else
